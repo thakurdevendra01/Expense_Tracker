@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Expenses</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#f1f5f9;color:#0f172a;padding:16px}
+main{max-width:480px;margin:auto}
+h1{font-size:22px;margin-bottom:12px}
+.box{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
+.balance{background:#2563EB;color:#fff}
+.balance b{display:block;font-size:30px;overflow-wrap:anywhere}
+.out{color:#dc2626}
+input,select,button{width:100%;font-size:16px;padding:11px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:inherit;margin-top:8px}
+button{background:#2563EB;color:#fff;border:0;font-weight:600;cursor:pointer}
+.row{display:flex;gap:8px}.row select{min-width:0}
+label{display:block;margin-top:10px;font-weight:600;font-size:14px}
+label input,label select{margin-top:4px}
+ul{list-style:none}
+li{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #e2e8f0}
+.info{flex:1;min-width:0;overflow-wrap:anywhere}
+.out{white-space:nowrap;font-size:14px}
+small{display:block;color:#64748b}
+.actions{display:flex;gap:4px}
+.actions button{width:auto;margin:0;padding:7px 8px;font-size:13px;background:#eff6ff;color:#1d4ed8}
+.actions .del{background:#fef2f2;color:#dc2626}
+#report{display:none}
+@media print{
+  body{background:#fff;padding:0}
+  main{display:none}
+  #report{display:block}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+  th,td{border:1px solid #999;padding:6px;text-align:left;overflow-wrap:anywhere}
+  th:last-child,td:last-child{text-align:right;white-space:nowrap}
+}
+</style>
+</head>
+<body>
+<main>
+<h1>My Expenses</h1>
+<div class="box balance">Total Expense<b id="total"></b></div>
+
+<form class="box" id="form">
+  <label>Category
+    <select id="category">
+      <option>Food</option><option>Transport</option><option>Shopping</option><option>Education</option>
+      <option>Health</option><option>Rent</option><option>Electricity &amp; Water</option>
+      <option>Internet &amp; Mobile</option><option>Entertainment</option><option>Travel</option><option>Other</option>
+    </select>
+  </label>
+  <label>Description
+    <input id="description" placeholder="e.g. Lunch with friends" maxlength="100">
+  </label>
+  <label>Amount (रु)
+    <input id="amount" type="number" inputmode="decimal" min="0.01" max="999999999" step="0.01" required>
+  </label>
+  <label>Date (BS)</label>
+  <div class="row">
+    <select id="year" aria-label="Year"></select>
+    <select id="month" aria-label="Month"></select>
+    <select id="day" aria-label="Day"></select>
+  </div>
+  <button id="save">Add Expense</button>
+</form>
+
+<div class="box">
+  <label>Month
+    <select id="filter"></select>
+  </label>
+  <button type="button" id="pdf">Save as PDF</button>
+  <ul id="list"></ul>
+</div>
+</main>
+<div id="report"></div>
+
+<script>
+// Nepali calendar 2000-2090 BS: each digit = days in month - 29
+const BS_DATA = '132321110102223222101011223321101011232321110012132321110102223222101011223321101011232321110012222322011002223222101011223321101011232321110012222322011011223222101011223321101011232321110012222322011011223222101011232321101011232321110102222322101011223222101011232321110011232321110102222322101011223222101011232321110012132321110102223222101011223231101011232321110012132321110102223222101011223321101011232321110012132322011002223222101011223321101011232321110012222322011011223222101011223321101011232321110012222322011011223222101011232321101011232321110012222322101011223222101011232321110011232321110102222322101011223222101011232321110011232321110102223222101011223231101011232321110012132321110102223222101011223321101011232321110012132322010102223222101011223321101011232321110012222322011002223222101011223321101011232321110012222322011011223222101011232321101011232321110012222322101011223222101011232321110011232321110102222322101011223222101011232321110011232321110102223222101011223222101011223221110111232312110111132321110111223222110111123312110111132321110111132321110111';
+const MONTHS = ['Baisakh','Jestha','Ashadh','Shrawan','Bhadra','Ashwin','Kartik','Mangsir','Poush','Magh','Falgun','Chaitra'];
+const KEY = 'meroKharcha';
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const daysIn = (y, m) => 29 + Number(BS_DATA[(y - 2000) * 12 + m - 1]);
+
+// Today's BS date (Nepal time)
+function today() {
+  let n = Math.floor((Date.now() + 345 * 60000) / 86400000) - Date.UTC(1943, 3, 14) / 86400000;
+  let y = 2000, m = 1;
+  while (n >= daysIn(y, m)) {
+    n -= daysIn(y, m);
+    if (++m > 12) { m = 1; y++; }
+  }
+  return [y, m, n + 1];
+}
+
+let items = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (Array.isArray(saved)) items = saved;
+} catch (e) {
+  alert('Could not read saved data.');
+}
+let editId = null;
+
+const money = n => (n < 0 ? '-' : '') + 'रु ' + Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const option = (value, text) => new Option(text, value);
+
+function fillDays(selected) {
+  const max = daysIn(+$('year').value, +$('month').value);
+  $('day').replaceChildren();
+  for (let d = 1; d <= max; d++) $('day').add(option(d, d));
+  $('day').value = Math.min(selected, max);
+}
+
+function setDate([y, m, d]) {
+  $('year').value = y;
+  $('month').value = m;
+  fillDays(d);
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(items)); }
+  catch (e) { alert('Could not save data.'); }
+}
+
+// Only expenses are shown. Entries from the earlier version keep their name as the description.
+const expenses = () => items.filter(i => i.type !== 'income');
+const categoryOf = i => i.category || 'Other';
+const descriptionOf = i => i.description ?? i.title ?? '';
+const monthName = k => MONTHS[+k.slice(5) - 1] + ' ' + k.slice(0, 4);
+const dateText = date => {
+  const [y, m, d] = date.split('-').map(Number);
+  return d + ' ' + MONTHS[m - 1] + ' ' + y;
+};
+// Add in paisa so that totals stay exact
+const totalOf = list => list.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100;
+
+function selected() {
+  return expenses().filter(i => i.date.startsWith($('filter').value))
+                   .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+}
+
+function make(tag, text, className) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function show() {
+  const chosen = $('filter').value;
+  const months = [...new Set(expenses().map(i => i.date.slice(0, 7)))].sort().reverse();
+  $('filter').replaceChildren(option('', 'All months'));
+  months.forEach(k => $('filter').add(option(k, monthName(k))));
+  $('filter').value = months.includes(chosen) ? chosen : '';
+
+  const list = selected();
+  $('total').textContent = money(totalOf(list));
+  $('list').replaceChildren();
+  if (!list.length) $('list').append(make('li', 'No expenses yet.'));
+
+  list.forEach(i => {
+    const li = make('li', '');
+    const info = make('div', '', 'info');
+    info.append(make('b', categoryOf(i)), make('div', descriptionOf(i)), make('small', dateText(i.date)));
+
+    const actions = make('div', '', 'actions');
+    const edit = make('button', 'Edit');
+    edit.onclick = () => {
+      editId = i.id;
+      // Keep an older category that is not in the dropdown
+      if (![...$('category').options].some(o => o.value === categoryOf(i))) $('category').add(new Option(categoryOf(i)));
+      $('category').value = categoryOf(i);
+      $('description').value = descriptionOf(i);
+      $('amount').value = i.amount;
+      setDate(i.date.split('-').map(Number));
+      $('save').textContent = 'Update Expense';
+      $('form').scrollIntoView();
+    };
+    const del = make('button', 'Delete', 'del');
+    del.onclick = () => {
+      if (!confirm('Delete this expense?')) return;
+      items = items.filter(x => x.id !== i.id);
+      if (editId === i.id) reset();
+      save();
+      show();
+    };
+    actions.append(edit, del);
+
+    li.append(info, make('b', money(i.amount), 'out'), actions);
+    $('list').append(li);
+  });
+}
+
+function reset() {
+  editId = null;
+  $('description').value = '';
+  $('amount').value = '';
+  $('save').textContent = 'Add Expense';
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const amount = Math.round($('amount').value * 100) / 100;
+  if (!(amount > 0)) return alert('Enter an amount greater than 0.');
+
+  const item = {
+    id: editId || Date.now(),
+    type: 'expense',
+    category: $('category').value,
+    description: $('description').value.trim(),
+    amount: amount,
+    date: $('year').value + '-' + pad($('month').value) + '-' + pad($('day').value)
+  };
+  items = items.filter(x => x.id !== item.id);
+  items.push(item);
+  save();
+  reset();
+  $('filter').value = '';
+  show();
+};
+
+// Build the report for the chosen month, then open the print window (choose "Save as PDF")
+function buildReport() {
+  const list = selected().reverse();
+  const period = $('filter').value ? monthName($('filter').value) : 'All months';
+  const table = make('table', '');
+  const addRow = (parent, cells, tag) => {
+    const tr = parent.insertRow();
+    cells.forEach(c => tr.append(make(tag, c)));
+  };
+  addRow(table.createTHead(), ['Date (BS)', 'Category', 'Description', 'Amount'], 'th');
+  const body = table.createTBody();
+  list.forEach(i => addRow(body, [dateText(i.date), categoryOf(i), descriptionOf(i), money(i.amount)], 'td'));
+  addRow(body, ['', '', 'Total', money(totalOf(list))], 'th');
+  $('report').replaceChildren(make('h1', 'Expense Report'), make('p', period), table);
+  return period;
+}
+
+$('pdf').onclick = () => {
+  if (!selected().length) return alert('There are no expenses to save.');
+  document.title = 'Expenses - ' + buildReport(); // used as the PDF file name
+  window.print();
+};
+window.onbeforeprint = buildReport;
+window.onafterprint = () => document.title = 'My Expenses';
+
+for (let y = 2000; y <= 2090; y++) $('year').add(option(y, y));
+MONTHS.forEach((name, i) => $('month').add(option(i + 1, name)));
+$('year').onchange = $('month').onchange = () => fillDays(+$('day').value);
+$('filter').onchange = show;
+setDate(today());
+show();
+</script>
+</body>
+</html>
